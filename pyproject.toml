@@ -6,7 +6,7 @@ build-backend = "maturin"
 
 [project]
 name = "schematizer"
-version = "0.2.0"
+version = "0.3.0"
 description = "Turn a generic hierarchical netlist (JSON) into a KiCad schematic."
 readme = "README.md"
 requires-python = ">=3.8"
