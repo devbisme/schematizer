@@ -65,13 +65,6 @@ pub fn find_kicad_cli() -> Option<std::path::PathBuf> {
     std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(exe)).find(|p| p.is_file()))
 }
 
-/// The value of the first quoted string after `key` in `text`.
-fn quoted_after<'a>(text: &'a str, key: &str) -> Option<(&'a str, usize)> {
-    let start = text.find(key)? + key.len();
-    let end = text[start..].find('"')? + start;
-    Some((&text[start..end], end))
-}
-
 /// The pin sets of the nets KiCad finds in a schematic file.
 pub fn exported_nets(schematic_file: &Path) -> Result<Vec<PinSet>, Error> {
     let kicad_cli = find_kicad_cli()
@@ -101,27 +94,48 @@ pub fn exported_nets(schematic_file: &Path) -> Result<Vec<PinSet>, Error> {
         (Ok(_), Ok(text)) => text,
     };
 
+    parse_nets(&text)
+}
+
+fn parse_nets(text: &str) -> Result<Vec<PinSet>, Error> {
+    let doc = crate::sexp::Sexp::parse(text)
+        .ok_or_else(|| Error::Runtime("Invalid KiCad netlist".into()))?;
     let mut nets = Vec::new();
-    let Some(start) = text.find("(nets") else { return Ok(nets) };
-    for block in text[start..].split("(net (code").skip(1) {
-        let mut pins = PinSet::new();
-        let mut rest = block;
-        while let Some((ref_, end)) = quoted_after(rest, "(node (ref \"") {
-            rest = &rest[end..];
-            if let Some(tail) = rest.strip_prefix("\") (pin \"") {
-                if let Some(e) = tail.find('"') {
-                    let pin = (ref_.to_string(), tail[..e].to_string());
-                    if counts(&pin) {
-                        pins.insert(pin);
-                    }
+    for section in doc.fields("nets") {
+        for net in section.fields("net") {
+            let mut pins = PinSet::new();
+            for node in net.fields("node") {
+                let field = |name: &str| {
+                    node.field(name)
+                        .map(|f| f.str_at(1).to_string())
+                        .ok_or_else(|| Error::Runtime(format!("Missing node {}", name)))
+                };
+                let pin = (field("ref")?, field("pin")?);
+                if counts(&pin) {
+                    pins.insert(pin);
                 }
             }
-        }
-        if pins.len() > 1 {
-            nets.push(pins);
+            if pins.len() > 1 {
+                nets.push(pins);
+            }
         }
     }
     Ok(nets)
+}
+
+#[test]
+fn multiline_netlist() {
+    let doc = r##"(export (nets (net
+        (code "1")
+        (node
+            (ref "U1")
+            (pin "A1"))
+        (node (ref "#PWR01") (pin "1"))
+        (node (ref "R1") (pin "2")))))"##;
+    let nets = parse_nets(doc).unwrap();
+    assert_eq!(nets.len(), 1);
+    assert_eq!(nets[0].len(), 2);
+    assert!(nets[0].contains(&("U1".into(), "A1".into())));
 }
 
 fn pins_text(pins: &PinSet) -> String {
