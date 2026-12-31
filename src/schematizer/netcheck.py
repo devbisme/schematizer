@@ -11,10 +11,11 @@ touching wires, or a label, sheet pin or power symbol that doesn't connect.
 """
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
+
+from simp_sexp import Sexp
 
 __all__ = ["NetlistMismatch", "check_netlist", "source_nets", "exported_nets", "compare_nets"]
 
@@ -80,18 +81,32 @@ def exported_nets(schematic_file):
         if not os.path.exists(netlist_file):
             detail = (result.stderr or result.stdout).strip()
             raise RuntimeError(f"kicad-cli couldn't export the netlist: {detail}")
-        with open(netlist_file) as f:
+        with open(netlist_file, encoding="utf-8") as f:
             text = f.read()
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
-    start = text.find("(nets")
+    return _parse_nets(text)
+
+
+def _parse_nets(text):
+    """Read both compact and multiline KiCad exports, preserving quoted values."""
     nets = []
-    for block in re.split(r"\(net \(code", text[start:] if start >= 0 else "")[1:]:
-        pins = re.findall(r'\(node \(ref "([^"]+)"\) \(pin "([^"]+)"\)', block)
-        pins = frozenset(pin for pin in pins if _counts(pin))
-        if len(pins) > 1:
-            nets.append(pins)
+    for section in Sexp(text)[1:]:
+        if section[0] != "nets":
+            continue
+        for net in section[1:]:
+            if net[0] != "net":
+                continue
+            pins = set()
+            for node in net[1:]:
+                if node[0] == "node":
+                    fields = {f[0]: f[1] for f in node[1:] if len(f) > 1}
+                    pin = (fields["ref"], fields["pin"])
+                    if _counts(pin):
+                        pins.add(pin)
+            if len(pins) > 1:
+                nets.append(frozenset(pins))
     return nets
 
 

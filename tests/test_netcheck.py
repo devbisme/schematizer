@@ -141,3 +141,13 @@ def test_cli_reports_a_mismatch_and_exits_1(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "render", failing_render)
     assert cli.main(["netlist.json", "-o", str(tmp_path), "--check-netlist"]) == 1
     assert "A is shorted to B" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("space", [" ", "\n\t", "\r\n  "])
+def test_netlist_whitespace(space):
+    doc = f'''(export (nets (net{space}(code "1")
+      (node{space}(ref "U1"){space}(pin "A1"))
+      (node (ref "#PWR01") (pin "1"))
+      (node (ref "R1") (pin "2")))
+      (net (code "2") (node (ref "C1") (pin "1")))))'''
+    assert netcheck._parse_nets(doc) == [_net("U1.A1", "R1.2")]
